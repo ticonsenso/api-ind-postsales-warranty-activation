@@ -5,6 +5,9 @@ import { EMPTY_EXTRACTION, PNG_BYTES, TestDoubles, createTestApp } from './suppo
 const IDEMPOTENCY_KEY = '5b3c2f1e-8a4d-4c6b-9e2f-1a7d3b5c9e01';
 const CLIENT_ID = '7a1c9e2b-3d4f-4a5b-8c6d-9e0f1a2b3c4d';
 const QR_WARRANTY_ORIGIN_ID = '5d40eb98-efc9-41e0-99c4-828014b9a01f';
+/** Valores fijos que el BFF agrega al crear la cuenta: tipo de persona y tipo de identificación (cédula). */
+const PERSON_TYPE_ID = '7f7b54c6-bdaf-4faf-8ee6-0a4b23ed09a8';
+const CEDULA_IDENTIFICATION_TYPE_ID = '252d6ca7-1ecf-4f5a-9a10-baabe962eb62';
 
 const NEW_CLIENT = {
   Name: 'Carlos',
@@ -18,6 +21,12 @@ const NEW_CLIENT = {
 };
 
 const ACCOUNT = { Id: CLIENT_ID, ...NEW_CLIENT, INDPP: true, INDTyC: true };
+
+/** Cuenta cuyo `Id` es la clave de idempotencia: la de un intento anterior de la misma solicitud. */
+const ACCOUNT_WITH_KEY_ID = { ...ACCOUNT, Id: IDEMPOTENCY_KEY };
+
+/** Cuenta ajena cuyo `Id` usa el llamador como clave: otra identificación. */
+const OTHER_IDENTIFICATION = { ...ACCOUNT_WITH_KEY_ID, INDNumeroIdentificacion: '0102345678' };
 
 const VALID_FORM: Record<string, string> = {
   clientId: CLIENT_ID,
@@ -45,6 +54,8 @@ interface CreatioRecords {
   warrantiesBySerial?: unknown[];
   accountsById?: unknown[];
   accountsByIdentification?: unknown[];
+  /** Cuentas que devuelve la consulta por `Id` y origen "QR Garantía"; por defecto, las mismas que por `Id`. */
+  accountsByOrigin?: unknown[];
 }
 
 describe('Warranties API (e2e)', () => {
@@ -66,20 +77,24 @@ describe('Warranties API (e2e)', () => {
     jest.resetAllMocks();
   });
 
-  /** Simula las consultas a Creatio: garantías por `Id` y cuentas por `Id` o por identificación. */
+  /** Simula Creatio: garantías por `Id` o por serie; cuentas por `Id`, por origen o por identificación. */
   const givenCreatio = ({
     warranties = [],
     warrantiesBySerial = [],
     accountsById = [],
     accountsByIdentification = [],
+    accountsByOrigin = accountsById,
   }: CreatioRecords = {}) => {
     doubles.odata.get.mockImplementation((entity: string, _schema: unknown, params?: { $filter?: string }) => {
       if (entity !== 'Account') {
         const bySerial = params?.$filter?.startsWith('INDNombre') ?? false;
         return Promise.resolve({ value: bySerial ? warrantiesBySerial : warranties });
       }
-      const byIdentification = params?.$filter?.startsWith('INDNumeroIdentificacion') ?? false;
-      return Promise.resolve({ value: byIdentification ? accountsByIdentification : accountsById });
+      const filter = params?.$filter ?? '';
+      if (filter.startsWith('INDNumeroIdentificacion')) {
+        return Promise.resolve({ value: accountsByIdentification });
+      }
+      return Promise.resolve({ value: filter.includes('INDOrigen/Id') ? accountsByOrigin : accountsById });
     });
   };
 
@@ -266,6 +281,8 @@ describe('Warranties API (e2e)', () => {
         INDPP: true,
         INDTyC: true,
         INDOrigenId: QR_WARRANTY_ORIGIN_ID,
+        INDTipoPersonaId: PERSON_TYPE_ID,
+        INDTipoIFId: CEDULA_IDENTIFICATION_TYPE_ID,
       });
       expect(doubles.odata.post).toHaveBeenNthCalledWith(
         2,
@@ -297,6 +314,34 @@ describe('Warranties API (e2e)', () => {
       });
       expect(doubles.odata.post).not.toHaveBeenCalled();
       expect(doubles.odata.uploadFile).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ['has another identification', { accountsById: [OTHER_IDENTIFICATION] }],
+      ['comes from another origin', { accountsById: [ACCOUNT_WITH_KEY_ID], accountsByOrigin: [] }],
+    ])(
+      'answers 422 without creating or removing anything when the key is the Id of an account that %s',
+      async (_case, records) => {
+        givenCreatio(records);
+
+        const response = await submitWarranty({ form: NEW_CLIENT_FORM }).expect(422);
+
+        expect(response.body).toMatchObject({ data: null, error: 'IDEMPOTENCY_KEY_CONFLICT', statusCode: 422 });
+        expect(doubles.odata.post).not.toHaveBeenCalled();
+        expect(doubles.odata.delete).not.toHaveBeenCalled();
+      }
+    );
+
+    it('keeps the account reused from a previous attempt when the invoice cannot be attached', async () => {
+      givenCreatio({ accountsById: [ACCOUNT_WITH_KEY_ID] });
+      doubles.odata.uploadFile.mockRejectedValue(new Error('ECONNRESET'));
+
+      await submitWarranty({ form: NEW_CLIENT_FORM }).expect(500);
+
+      expect(doubles.odata.delete.mock.calls.map(([path]) => path)).toEqual([
+        expect.stringMatching(/^SysFile\(/),
+        `INDProductoEnCliente(${IDEMPOTENCY_KEY})`,
+      ]);
     });
 
     it('removes the new client when the invoice cannot be attached', async () => {

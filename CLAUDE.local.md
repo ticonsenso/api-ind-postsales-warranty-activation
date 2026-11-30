@@ -71,6 +71,9 @@ Verificación mínima antes de dar algo por terminado: typecheck, lint, unitario
   relacionado (`Country` → `CountryId`, `Region` → `RegionId`, `City` → `CityId`, `INDOrigen` →
   `INDOrigenId`). El nombre sin `Id` es la navegación al objeto, no sirve para enviar el valor. Ante
   una columna lookup nueva, usar `<Columna>Id` y confirmarla en `GET /0/odata/$metadata`.
+- **Excepción en `$filter`:** para filtrar por un lookup, Creatio exige la navegación `<Columna>/Id`
+  (`INDOrigen/Id eq <guid>`); con `INDOrigenId eq <guid>` responde 500 "La columna por ruta ... no se encuentra".
+  Probado en dev el 2026-11-30. Los dobles de los tests no detectan esto: probar todo filtro nuevo contra dev.
 - Los DTO de clientes usan los nombres de columna de Creatio tal cual (incluido el sufijo `Id`), sin
   traducción entre contrato y CRM.
 - **Valores fijos de lookup** (p. ej. origen "QR Garantía" = `5d40eb98-efc9-41e0-99c4-828014b9a01f`
@@ -80,6 +83,10 @@ Verificación mínima antes de dar algo por terminado: typecheck, lint, unitario
   `clientId` (existente) o `newClient[...]` (nuevo) y crea cuenta + garantía + adjunto en un request, con
   compensación (borra lo creado, incluida la cuenta nueva). Un cliente existente no edita datos: solo se le
   marcan `INDPP`/`INDTyC` pendientes. `PATCH /v1/clients/:id` se eliminó; `POST /v1/clients` se mantiene.
+- **Compensación (C-01, 2026-11-27):** solo se borra lo creado en la solicitud en curso (cuenta solo si
+  `createClient` devolvió `created: true`). Un reintento por `Idempotency-Key` reutiliza la cuenta solo si su
+  origen (`INDOrigen/Id`) es "QR Garantía" y su identificación coincide con la del formulario; si no,
+  `IdempotencyKeyConflictError` (422). Nunca confiar en un `Id` elegido por el llamador para borrar o asociar.
 - La garantía se registra como `INDProductoEnCliente` (apunta a la cuenta y al producto, con
   `INDGarantiaId` = "Garantía" `f065d915-9741-4530-886e-1fd2fd802244`). El adjunto
   `INDProductoEnClienteFile` todavía es **provisional** (ver PENDIENTES).
