@@ -28,6 +28,12 @@ export interface RegisterWarrantyResult {
   created: boolean;
 }
 
+/** Cuenta a la que se asocia la garantía y si esta solicitud la creó (solo entonces se borra al compensar). */
+interface ResolvedClient {
+  clientId: string;
+  createdAccount: boolean;
+}
+
 /**
  * Servicio que registra garantías en Creatio vía OData v4: resuelve la cuenta del cliente, crea el producto de
  * cliente (`INDProductoEnCliente`) y le adjunta la factura.
@@ -37,8 +43,9 @@ export interface RegisterWarrantyResult {
  *
  * Es idempotente: un reintento con la misma clave devuelve la garantía ya creada en lugar de duplicarla.
  * Creatio no ofrece transacción entre entidades, así que si algo falla se compensa eliminando lo creado (adjunto,
- * garantía y la cuenta del cliente nuevo), para no dejar registros a medias. Los consentimientos aceptados por un
- * cliente existente no se revierten.
+ * garantía y la cuenta del cliente nuevo si la creó esta solicitud), para no dejar registros a medias. Una cuenta
+ * reutilizada de un intento anterior no se borra, y los consentimientos aceptados por un cliente existente no se
+ * revierten.
  *
  * @author Cristian Brito
  * @since 2026-09-18
@@ -63,6 +70,7 @@ export class WarrantiesService {
    * @throws {SerialAlreadyRegisteredError} Si la serie ya tiene una garantía registrada
    * @throws {InvalidRequestError} Si `idempotencyKey` no es un UUID
    * @throws {ClientAlreadyExistsError} Si el cliente nuevo tiene una identificación que ya está registrada
+   * @throws {IdempotencyKeyConflictError} Si la clave es el `Id` de una cuenta que no corresponde a esta solicitud
    * @throws {NotFoundException} Si el cliente existente indicado no está en el CRM
    * @throws {ExternalServiceError} Si Creatio falla o rechaza el registro
    */
@@ -125,10 +133,10 @@ export class WarrantiesService {
   }
 
   private async create(warrantyId: string, dto: RegisterWarrantyRequestDto, invoice: InvoiceFile): Promise<void> {
-    const clientId = await this.resolveClient(warrantyId, dto);
+    const { clientId, createdAccount } = await this.resolveClient(warrantyId, dto);
     const fileId = randomUUID();
-    // La cuenta nueva pertenece a esta garantía (su `Id` es la misma clave), aunque la haya creado un intento anterior.
-    const created = dto.newClient ? [`${ACCOUNT_ENTITY}(${clientId})`] : [];
+    // Solo se compensa lo creado en esta solicitud: una cuenta reutilizada (de un intento anterior) nunca se borra.
+    const created = createdAccount ? [`${ACCOUNT_ENTITY}(${clientId})`] : [];
 
     try {
       await this.odata.post(WARRANTY_ENTITY, toWarrantyPayload(warrantyId, clientId, dto));
@@ -145,15 +153,15 @@ export class WarrantiesService {
   private async resolveClient(
     warrantyId: string,
     { clientId, newClient, INDPP, INDTyC }: RegisterWarrantyRequestDto
-  ): Promise<string> {
+  ): Promise<ResolvedClient> {
     if (newClient) {
-      const { client } = await this.clientsService.createClient(warrantyId, { ...newClient, INDPP, INDTyC });
-      return client.Id;
+      const { client, created } = await this.clientsService.createClient(warrantyId, { ...newClient, INDPP, INDTyC });
+      return { clientId: client.Id, createdAccount: created };
     }
     // Sin `newClient` la validación del DTO garantiza `clientId`; si faltara, `acceptPendingConsents` lo rechaza.
     const existingClientId = clientId ?? '';
     await this.clientsService.acceptPendingConsents(existingClientId);
-    return existingClientId;
+    return { clientId: existingClientId, createdAccount: false };
   }
 
   private async rollback(warrantyId: string, paths: string[]): Promise<void> {
