@@ -5,6 +5,7 @@ import { CreatioODataClient } from '../../infrastructure/creatio/creatio-odata.c
 import { InvoiceFile } from '../../common/invoice-file/invoice-file';
 import { ClientsService } from '../clients/clients.service';
 import { ClientAlreadyExistsError } from '../clients/errors/client-already-exists.error';
+import { IdempotencyKeyConflictError } from '../clients/errors/idempotency-key-conflict.error';
 import { NewClientDto } from './dto/new-client.dto';
 import { RegisterWarrantyRequestDto } from './dto/register-warranty-request.dto';
 import { PurchaseDateInFutureError } from './errors/purchase-date-in-future.error';
@@ -231,17 +232,29 @@ describe('WarrantiesService', () => {
       ]);
     });
 
-    it('also removes an account left by a previous attempt of the same key', async () => {
+    it('never removes an account reused from a previous attempt: only what this request created', async () => {
       clients.createClient.mockResolvedValue({
         client: { Id: WARRANTY_ID, ...NEW_CLIENT, INDPP: true, INDTyC: true },
         created: false,
       });
-      odata.post.mockRejectedValueOnce(new ExternalServiceError('CREATIO_UNAVAILABLE'));
+      odata.uploadFile.mockRejectedValue(new ExternalServiceError('CREATIO_UNAVAILABLE'));
 
       await expect(service.register(WARRANTY_ID, buildNewClientDto(), invoice)).rejects.toBeInstanceOf(
         ExternalServiceError
       );
-      expect(deletedPaths()).toEqual([`Account(${WARRANTY_ID})`]);
+
+      const { fileId } = odata.uploadFile.mock.calls[0][0];
+      expect(deletedPaths()).toEqual([`SysFile(${fileId})`, `INDProductoEnCliente(${WARRANTY_ID})`]);
+    });
+
+    it('creates and removes nothing when the key belongs to an account of another request', async () => {
+      clients.createClient.mockRejectedValue(new IdempotencyKeyConflictError());
+
+      await expect(service.register(WARRANTY_ID, buildNewClientDto(), invoice)).rejects.toBeInstanceOf(
+        IdempotencyKeyConflictError
+      );
+      expect(odata.post).not.toHaveBeenCalled();
+      expect(odata.delete).not.toHaveBeenCalled();
     });
   });
 });
