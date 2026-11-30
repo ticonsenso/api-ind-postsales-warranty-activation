@@ -4,6 +4,10 @@ import { TestDoubles, createTestApp } from './support/create-test-app';
 
 const ACCOUNT_ID = '5b3c2f1e-8a4d-4c6b-9e2f-1a7d3b5c9e01';
 
+/** Valores fijos que el BFF agrega al crear la cuenta: tipo de persona y tipo de identificación (cédula). */
+const PERSON_TYPE_ID = '7f7b54c6-bdaf-4faf-8ee6-0a4b23ed09a8';
+const CEDULA_IDENTIFICATION_TYPE_ID = '252d6ca7-1ecf-4f5a-9a10-baabe962eb62';
+
 const LOCATION_AND_CONSENTS = {
   CountryId: '066dca30-20ae-422a-b387-ee6e6a2d5cf0',
   RegionId: 'e730c7da-f566-4198-b7b2-cbf5bf84dc17',
@@ -122,6 +126,8 @@ describe('Clients API (e2e)', () => {
         Id: ACCOUNT_ID,
         ...NEW_CLIENT,
         INDOrigenId: '5d40eb98-efc9-41e0-99c4-828014b9a01f',
+        INDTipoPersonaId: PERSON_TYPE_ID,
+        INDTipoIFId: CEDULA_IDENTIFICATION_TYPE_ID,
       });
     });
 

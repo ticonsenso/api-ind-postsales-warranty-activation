@@ -5,6 +5,9 @@ import { EMPTY_EXTRACTION, PNG_BYTES, TestDoubles, createTestApp } from './suppo
 const IDEMPOTENCY_KEY = '5b3c2f1e-8a4d-4c6b-9e2f-1a7d3b5c9e01';
 const CLIENT_ID = '7a1c9e2b-3d4f-4a5b-8c6d-9e0f1a2b3c4d';
 const QR_WARRANTY_ORIGIN_ID = '5d40eb98-efc9-41e0-99c4-828014b9a01f';
+/** Valores fijos que el BFF agrega al crear la cuenta: tipo de persona y tipo de identificación (cédula). */
+const PERSON_TYPE_ID = '7f7b54c6-bdaf-4faf-8ee6-0a4b23ed09a8';
+const CEDULA_IDENTIFICATION_TYPE_ID = '252d6ca7-1ecf-4f5a-9a10-baabe962eb62';
 
 const NEW_CLIENT = {
   Name: 'Carlos',
@@ -278,6 +281,8 @@ describe('Warranties API (e2e)', () => {
         INDPP: true,
         INDTyC: true,
         INDOrigenId: QR_WARRANTY_ORIGIN_ID,
+        INDTipoPersonaId: PERSON_TYPE_ID,
+        INDTipoIFId: CEDULA_IDENTIFICATION_TYPE_ID,
       });
       expect(doubles.odata.post).toHaveBeenNthCalledWith(
         2,
