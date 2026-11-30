@@ -134,6 +134,15 @@ describe('Clients API (e2e)', () => {
       expect(doubles.odata.post).not.toHaveBeenCalled();
     });
 
+    it('answers 422 without exposing the account when the key is the Id of a client with another identification', async () => {
+      doubles.odata.get.mockResolvedValue({ value: [{ ...ACCOUNT, INDNumeroIdentificacion: '0912345678' }] });
+
+      const response = await createClient().expect(422);
+
+      expect(response.body).toMatchObject({ data: null, error: 'IDEMPOTENCY_KEY_CONFLICT', statusCode: 422 });
+      expect(doubles.odata.post).not.toHaveBeenCalled();
+    });
+
     it('answers 422 when the identification already belongs to another client', async () => {
       doubles.odata.get.mockResolvedValueOnce({ value: [] }).mockResolvedValueOnce({ value: [ACCOUNT] });
 
