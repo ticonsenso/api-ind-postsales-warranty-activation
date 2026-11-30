@@ -3,9 +3,10 @@ import { ExternalServiceError } from '../../common/errors/external-service.error
 import { InvalidRequestError } from '../../common/errors/invalid-request.error';
 import { CreatioODataClient } from '../../infrastructure/creatio/creatio-odata.client';
 import { ClientsService } from './clients.service';
-import { accountLookupSchema } from './creatio/creatio-account.schema';
+import { accountIdLookupSchema, accountLookupSchema } from './creatio/creatio-account.schema';
 import { CreateClientRequestDto } from './dto/create-client-request.dto';
 import { ClientAlreadyExistsError } from './errors/client-already-exists.error';
+import { IdempotencyKeyConflictError } from './errors/idempotency-key-conflict.error';
 
 const ACCOUNT_ID = '5b3c2f1e-8a4d-4c6b-9e2f-1a7d3b5c9e01';
 const QR_WARRANTY_ORIGIN_ID = '5d40eb98-efc9-41e0-99c4-828014b9a01f';
@@ -150,12 +151,38 @@ describe('ClientsService', () => {
     });
 
     it('returns the existing client without creating a duplicate on retry', async () => {
-      odata.get.mockResolvedValueOnce({ value: [ACCOUNT] });
+      odata.get.mockResolvedValueOnce({ value: [ACCOUNT] }).mockResolvedValueOnce({ value: [{ Id: ACCOUNT_ID }] });
 
       await expect(service.createClient(ACCOUNT_ID, NEW_CLIENT)).resolves.toMatchObject({
         client: { Id: ACCOUNT_ID, Name: 'Name Prueba' },
         created: false,
       });
+      expect(odata.post).not.toHaveBeenCalled();
+    });
+
+    it('accepts a retry only after checking that the account was registered from the "QR Garantía" origin', async () => {
+      odata.get.mockResolvedValueOnce({ value: [ACCOUNT] }).mockResolvedValueOnce({ value: [{ Id: ACCOUNT_ID }] });
+
+      await service.createClient(ACCOUNT_ID, NEW_CLIENT);
+
+      expect(odata.get).toHaveBeenLastCalledWith('Account', accountIdLookupSchema, {
+        $filter: `Id eq ${ACCOUNT_ID} and INDOrigen/Id eq ${QR_WARRANTY_ORIGIN_ID}`,
+        $select: 'Id',
+        $top: 1,
+      });
+    });
+
+    it('rejects a key that is the Id of an account with another identification', async () => {
+      odata.get.mockResolvedValueOnce({ value: [{ ...ACCOUNT, INDNumeroIdentificacion: '0999999999' }] });
+
+      await expect(service.createClient(ACCOUNT_ID, NEW_CLIENT)).rejects.toBeInstanceOf(IdempotencyKeyConflictError);
+      expect(odata.post).not.toHaveBeenCalled();
+    });
+
+    it('rejects a key that is the Id of an account registered from another origin', async () => {
+      odata.get.mockResolvedValueOnce({ value: [ACCOUNT] }).mockResolvedValueOnce({ value: [] });
+
+      await expect(service.createClient(ACCOUNT_ID, NEW_CLIENT)).rejects.toBeInstanceOf(IdempotencyKeyConflictError);
       expect(odata.post).not.toHaveBeenCalled();
     });
 

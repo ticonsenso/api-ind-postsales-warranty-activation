@@ -26,6 +26,13 @@ export const ACCOUNT_FIELDS = {
 /** Columna lookup del origen del cliente (lookup `INDOrigenCliente`); solo se escribe al registrar. */
 export const ACCOUNT_ORIGIN_FIELD = 'INDOrigenId';
 
+/**
+ * Ruta del origen del cliente para usar en `$filter`. Creatio lee y escribe el lookup como `INDOrigenId`, pero al
+ * filtrar por él exige la navegación `INDOrigen/Id` (con `INDOrigenId` responde 500: "La columna por ruta INDOrigenId
+ * no se encuentra en el esquema Account"). Confirmado en dev el 2026-11-30.
+ */
+export const ACCOUNT_ORIGIN_FILTER_PATH = 'INDOrigen/Id';
+
 /** Valor "QR Garantía" del lookup `INDOrigenCliente`: identifica a los clientes registrados desde este canal. */
 export const QR_WARRANTY_ORIGIN_ID = '5d40eb98-efc9-41e0-99c4-828014b9a01f';
 
@@ -48,3 +55,6 @@ export type CreatioAccount = z.infer<typeof accountSchema>;
 
 /** Forma esperada de la respuesta de una consulta de cuentas: `value` viene vacío si no hay coincidencias. */
 export const accountLookupSchema = z.object({ value: z.array(accountSchema) });
+
+/** Respuesta de una consulta que solo comprueba si existe una cuenta (`$select=Id`). */
+export const accountIdLookupSchema = z.object({ value: z.array(z.object({ [ACCOUNT_FIELDS.id]: z.string() })) });

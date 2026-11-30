@@ -6,13 +6,16 @@ import {
   ACCOUNT_ENTITY,
   ACCOUNT_FIELDS,
   ACCOUNT_ORIGIN_FIELD,
+  ACCOUNT_ORIGIN_FILTER_PATH,
   CreatioAccount,
   QR_WARRANTY_ORIGIN_ID,
+  accountIdLookupSchema,
   accountLookupSchema,
 } from './creatio/creatio-account.schema';
 import { ClientResponseDto } from './dto/client-response.dto';
 import { CreateClientRequestDto } from './dto/create-client-request.dto';
 import { ClientAlreadyExistsError } from './errors/client-already-exists.error';
+import { IdempotencyKeyConflictError } from './errors/idempotency-key-conflict.error';
 
 const CLIENT_NOT_FOUND_CODE = 'CLIENT_NOT_FOUND';
 const INVALID_CLIENT_ID_CODE = 'INVALID_CLIENT_ID';
@@ -66,6 +69,7 @@ export class ClientsService {
    * @returns El cliente y si fue creado ahora o ya existía
    * @throws {InvalidRequestError} Si `idempotencyKey` no es un UUID
    * @throws {ClientAlreadyExistsError} Si otro cliente ya tiene esa identificación
+   * @throws {IdempotencyKeyConflictError} Si la clave es el `Id` de una cuenta de otro origen o de otra identificación
    * @throws {ExternalServiceError} Si Creatio falla o rechaza el registro
    */
   async createClient(idempotencyKey: string, dto: CreateClientRequestDto): Promise<CreateClientResult> {
@@ -73,6 +77,7 @@ export class ClientsService {
 
     const retried = await this.findAccount(`${ACCOUNT_FIELDS.id} eq ${idempotencyKey}`);
     if (retried) {
+      await this.assertRetryBelongsToRequest(retried, dto);
       return { client: retried, created: false };
     }
     if (await this.findAccount(this.byIdentification(dto.INDNumeroIdentificacion))) {
@@ -104,6 +109,27 @@ export class ClientsService {
     if (pending.length > 0) {
       await this.odata.patch(`${ACCOUNT_ENTITY}(${id})`, Object.fromEntries(pending.map(field => [field, true])));
     }
+  }
+
+  /**
+   * Comprueba que la cuenta encontrada con la clave sea un intento anterior de esta misma solicitud: registrada desde
+   * este canal ("QR Garantía") y con la identificación del formulario. La clave la elige el llamador, así que sin esta
+   * comprobación podría apropiarse de la cuenta de otro cliente usando su `Id`.
+   */
+  private async assertRetryBelongsToRequest(account: CreatioAccount, dto: CreateClientRequestDto): Promise<void> {
+    const sameIdentification = account[ACCOUNT_FIELDS.identification] === dto.INDNumeroIdentificacion;
+    if (!sameIdentification || !(await this.isFromQrWarrantyOrigin(account[ACCOUNT_FIELDS.id]))) {
+      throw new IdempotencyKeyConflictError();
+    }
+  }
+
+  private async isFromQrWarrantyOrigin(id: string): Promise<boolean> {
+    const { value } = await this.odata.get(ACCOUNT_ENTITY, accountIdLookupSchema, {
+      $filter: `${ACCOUNT_FIELDS.id} eq ${id} and ${ACCOUNT_ORIGIN_FILTER_PATH} eq ${QR_WARRANTY_ORIGIN_ID}`,
+      $select: ACCOUNT_FIELDS.id,
+      $top: 1,
+    });
+    return value.length > 0;
   }
 
   private byIdentification(identification: string): string {
